@@ -1,62 +1,86 @@
-# Indoor RF + Crowd Digital Twin (Python version)
+# Indoor RF + crowd digital twin
 
-A Python port of the JS digital-twin simulator: a small house floorplan with
-realistic RF (Wi-Fi/LoRa) coverage modeling and simple crowd simulation.
+Why does Wi-Fi die in one room and LoRa reach the whole house? This is a
+small, physics-first simulator of a house floorplan that answers that
+visually: RF coverage heatmaps for Wi-Fi and LoRa, a crowd of agents walking
+wall-respecting routes, and an optimizer that decides where routers should
+go. Every formula is commented with *why* it is used, because I built this
+to understand the propagation model, not just to draw a heatmap.
 
-## Files
+There are two implementations of the same model: a self-contained browser
+version (`indoor_rf_twin.html`) and a Python port split into science
+(`indoor_rf_digital_twin.py`) and viewer (`run_simulator.py`).
 
-- `indoor_rf_digital_twin.py` — all the science: floorplan grid, RF
-  propagation physics, A* pathfinding, crowd density estimation, and the
-  router-placement optimizer. Fully commented to explain *why* each formula
-  is used (Friis free-space path loss, multi-wall attenuation, Gaussian KDE,
-  A* search, greedy max-coverage). No UI code here — you can import and use
-  these functions on their own (e.g. in a Jupyter notebook or batch script).
-- `run_simulator.py` — the interactive Matplotlib viewer that wires the
-  physics up to clickable sliders, buttons, and live-updating heatmaps.
+## The model
 
-## Setup
-
-```bash
-pip install numpy scipy matplotlib
+```mermaid
+flowchart LR
+    A[Floorplan grid<br/>1 m cells, walls] --> B[Friis free-space<br/>path loss]
+    B --> C[Multi-wall attenuation<br/>+ corner / NLOS penalties]
+    C --> D[RSSI grid, dBm]
+    D --> E[Coverage stats<br/>covered / dead zones]
+    D --> F[Greedy max-coverage<br/>router placement]
+    A --> G[A* agent paths]
+    G --> H[Gaussian KDE<br/>crowd density]
 ```
 
-(`scipy` isn't strictly required by the current code but is a natural
-companion if you later want to swap the hand-rolled KDE/A* for `scipy`'s
-built-in versions.)
+- **Propagation:** free-space path loss from the Friis equation
+  (`32.44 + 20·log10(distance_km) + 20·log10(freq_MHz)`), minus a fixed
+  attenuation for every wall the straight-line path crosses, plus
+  non-line-of-sight and corner penalties. RSSI = transmit power − losses.
+- **Radios:** LoRa 868/915 MHz vs Wi-Fi 2.4/5 GHz, switchable live. The
+  lower-frequency bands penetrating walls better is the physics showing
+  through, not a styling choice.
+- **Crowd:** agents move between rooms with A* search so paths respect
+  walls; density is a Gaussian kernel-density field over agent positions.
+- **Placement:** greedy approximation for the maximum-coverage problem —
+  repeatedly put the next router where it covers the most uncovered cells.
 
-## Run
+## What you can do with it
+
+- Click the floorplan to drop a router, right-click to remove the nearest.
+- Watch RSSI and crowd-density heatmaps and live coverage/dead-zone
+  statistics update as you change radio, coverage threshold, crowd size,
+  or router count; run the auto-optimizer and compare against your guess.
+- Import `indoor_rf_digital_twin.py` functions directly (floorplan,
+  `rssi_at_point`, `compute_rf_grid`, `greedy_router_placement`,
+  `astar_path`, `compute_density_grid`) for batch experiments or notebooks;
+  the science module has no UI code.
+
+## Results and limitations
+
+No validation against measured RSSI is in the repo, so treat outputs as
+model behaviour, not site-survey predictions.
+
+- Fixed per-wall attenuation and corner penalties are textbook-style
+  constants, not calibrated per material; no reflection, diffraction,
+  multipath fading, antenna patterns, or body shadowing from the crowd.
+- 2D, single floor, 1 m grid; transmit power and noise floor are global
+  constants in the module.
+- The greedy placement is an approximation (that is the point — exact
+  max-coverage is NP-hard), and it optimises covered area only, not
+  capacity, interference between routers, or backhaul.
+
+## Run it
+
+Browser version: open `indoor_rf_twin.html` directly.
+
+Python version:
 
 ```bash
+git clone https://github.com/himeshsoni704/indoor_rf_simulator.git
+cd indoor_rf_simulator
+pip install numpy matplotlib
 python3 run_simulator.py
 ```
 
-A window opens with four panels:
+(`scipy` is not required by the current code; the KDE and A* are
+hand-rolled, which is deliberate.)
 
-1. **Floorplan + agents** — click to drop a new router, right-click to
-   remove the nearest one.
-2. **RF signal heatmap** — color-coded received signal strength (RSSI) in
-   dBm, recomputed live as you move routers or change the radio.
-3. **Crowd density heatmap** — a smooth Gaussian KDE field showing where
-   people are clustering.
-4. **Live statistics** — % of the home with usable signal ("coverage"),
-   % without ("dead zones"), average RSSI, and active agent count.
+## Repository structure
 
-Sliders let you change the coverage threshold, number of simulated people,
-and number of routers the auto-optimizer should place. Radio buttons switch
-between LoRa 868/915 MHz and Wi-Fi 2.4/5 GHz — notice how the lower-frequency
-LoRa bands penetrate walls much better, while 5 GHz Wi-Fi has the shortest
-range, which is physically correct behavior, not just a stylistic choice.
-
-## The science, in one paragraph
-
-Each grid cell is 1 square meter. For any router-to-point pair, we compute
-free-space path loss from the Friis transmission equation (`32.44 +
-20*log10(distance_km) + 20*log10(freq_MHz)`), then subtract a fixed
-per-wall attenuation for every wall the straight-line path crosses, plus an
-extra penalty if the path has to bend around a corner. Received signal
-strength is just `transmit power - all those losses`, in dBm. Crowd density
-is estimated with Gaussian kernel density estimation (every person
-contributes a soft "bump" of presence), and people move using A* search so
-they walk realistic, wall-respecting routes between rooms. Router placement
-is solved with the standard greedy approximation algorithm for the
-maximum-coverage problem.
+```text
+indoor_rf_digital_twin.py   physics, pathfinding, density, optimizer (no UI)
+run_simulator.py            Matplotlib viewer: sliders, buttons, heatmaps
+indoor_rf_twin.html         self-contained browser version of the same model
+```
